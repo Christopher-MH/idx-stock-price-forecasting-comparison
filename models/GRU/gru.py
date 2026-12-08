@@ -15,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import GRU, Dense, Dropout
 from tensorflow.keras.callbacks import EarlyStopping
+from tensorflow.keras import backend as K
 
 def list_ticker_name(tickers, processed_dataset_path):
     for f in Path(processed_dataset_path).glob("*.csv"):
@@ -67,6 +68,7 @@ def plot_results(dataset, ticker_name, testing_data, real_predictions, window_si
     plt.grid(True, alpha = 0.3)
 
     target_path = Path(__file__).parent.parent.parent / "results" / "plots" / "GRU"
+    target_path.mkdir(parents = True, exist_ok = True)
     plt.savefig(target_path / f"{ticker_name}.png", dpi = 150)
     plt.close()
 
@@ -88,13 +90,22 @@ def gru():
         val_len = len(validation_scaled)
         test_start = len(training_scaled) + val_len
 
+        # Window i predicts row i + window_size. Cache once, then slice by
+        # target date; future windows are never passed to fit or validation.
+        X_all, y_all = create_windows(full_scaled, window_size)
+
         predictions = []
         for start in range(test_start, len(full_scaled), retrain_every):
             end = min(start + retrain_every, len(full_scaled))
 
-            X_training, y_training = create_windows(full_scaled[:start - val_len], window_size)
-            X_validation, y_validation = create_windows(full_scaled[start - val_len - window_size:start], window_size)
+            train_stop = start - val_len - window_size
+            validation_stop = start - window_size
+            X_training, y_training = X_all[:train_stop], y_all[:train_stop]
+            X_validation = X_all[train_stop:validation_stop]
+            y_validation = y_all[train_stop:validation_stop]
 
+            # Release Keras bookkeeping between independent daily models.
+            K.clear_session()
             model = build_model(window_size)
             early_stop = EarlyStopping(monitor = 'val_loss', patience = 10, restore_best_weights = True)
             model.fit(
@@ -106,8 +117,11 @@ def gru():
                 verbose = 0
             )
 
-            X_block, _ = create_windows(full_scaled[start - window_size:end], window_size)
-            predictions.append(model.predict(X_block, verbose = 0))
+            X_block = X_all[start - window_size:end - window_size]
+            # A daily block is a single sample; avoid predict's data adapter
+            # and per-model prediction graph. Dropout stays disabled.
+            predictions.append(model(X_block, training = False).numpy())
+            del early_stop, model
 
         predictions = np.concatenate(predictions)
         y_testing = testing_scaled[:, 3]
@@ -135,4 +149,5 @@ def gru():
     target_path = Path(__file__).parent.parent.parent / "results"
     pd.DataFrame(results).to_csv(target_path / "GRU_evaluation.csv", index = False)
     
-gru()
+if __name__ == "__main__":
+    gru()
