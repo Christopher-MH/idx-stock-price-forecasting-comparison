@@ -39,6 +39,16 @@ def create_windows(dataset, window_size):
         y.append(dataset[i + window_size, 3])
     return np.array(X), np.array(y)
 
+def build_model(window_size):
+    model = Sequential()
+    model.add(LSTM(128, return_sequences = True, input_shape = (window_size, 5)))
+    model.add(Dropout(0.1))
+    model.add(LSTM(128, return_sequences = False))
+    model.add(Dropout(0.1))
+    model.add(Dense(1))
+    model.compile(optimizer = 'adam', loss = 'mse')
+    return model
+
 def plot_results(dataset, ticker_name, testing_data, real_predictions, window_size):
     context_days = 30
     prediction_dates = testing_data.index
@@ -72,40 +82,41 @@ def lstm():
         training_scaled, validation_scaled, testing_scaled, scaler = minmax_scaling(training_data, validation_data, testing_data)
 
         window_size = 40
-        X_training, y_training = create_windows(training_scaled, window_size)
-        X_validation, y_validation = create_windows(validation_scaled, window_size)
+        retrain_every = 1
 
-        bridge = np.concatenate([validation_scaled[-window_size:], testing_scaled])
-        X_testing, y_testing = create_windows(bridge, window_size) 
+        full_scaled = np.concatenate([training_scaled, validation_scaled, testing_scaled])
+        val_len = len(validation_scaled)
+        test_start = len(training_scaled) + val_len
 
-        # Build
-        model = Sequential()
-        model.add(LSTM(128, return_sequences = True, input_shape = (window_size, 5)))
-        model.add(Dropout(0.1))
-        model.add(LSTM(128, return_sequences = False))
-        model.add(Dropout(0.1))
-        model.add(Dense(1))
-        model.compile(optimizer = 'adam', loss = 'mse')
+        predictions = []
+        for start in range(test_start, len(full_scaled), retrain_every):
+            end = min(start + retrain_every, len(full_scaled))
 
-        # Train
-        early_stop = EarlyStopping(monitor = 'val_loss', patience = 10, restore_best_weights = True)
+            X_training, y_training = create_windows(full_scaled[:start - val_len], window_size)
+            X_validation, y_validation = create_windows(full_scaled[start - val_len - window_size:start], window_size)
 
-        history = model.fit(
-            X_training, y_training,
-            validation_data = (X_validation, y_validation),
-            epochs = 100,
-            batch_size = 32,
-            callbacks = [early_stop]
-        )
+            model = build_model(window_size)
+            early_stop = EarlyStopping(monitor = 'val_loss', patience = 10, restore_best_weights = True)
+            model.fit(
+                X_training, y_training,
+                validation_data = (X_validation, y_validation),
+                epochs = 100,
+                batch_size = 32,
+                callbacks = [early_stop],
+                verbose = 0
+            )
 
-        # Test
-        predictions = model.predict(X_testing)
+            X_block, _ = create_windows(full_scaled[start - window_size:end], window_size)
+            predictions.append(model.predict(X_block, verbose = 0))
 
-        temp_prediction = np.zeros((len(predictions), 5)) # prediction dari LSTM
+        predictions = np.concatenate(predictions)
+        y_testing = testing_scaled[:, 3]
+
+        temp_prediction = np.zeros((len(predictions), 5))
         temp_prediction[:, 3] = predictions[:, 0]
         real_predictions = scaler.inverse_transform(temp_prediction)[:, 3]
 
-        temp_actual = np.zeros((len(y_testing), 5)) # actual dari Dataset
+        temp_actual = np.zeros((len(y_testing), 5))
         temp_actual[:, 3] = y_testing
         real_actuals = scaler.inverse_transform(temp_actual)[:, 3]
 
