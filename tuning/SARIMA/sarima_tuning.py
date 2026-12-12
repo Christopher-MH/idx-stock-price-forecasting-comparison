@@ -70,19 +70,19 @@ def run_config(config, tickers, processed_dataset_path):
         d = find_d(training_data)
         order, seasonal = grid_search(training_data, d, config["s"], config["criterion"], config["max_pq"])
 
-        history = list(training_data.values) + list(validation_data.values)
+        history = list(training_data.values)
         prediction = []
-        for i in range(len(testing_data)):
+        for i in range(len(validation_data)):
             try:
                 model = SARIMAX(history, order = order, seasonal_order = seasonal, enforce_stationarity = False, enforce_invertibility = False)
                 fitted = model.fit(disp = False)
                 prediction.append(fitted.forecast(steps = 1)[0])
             except Exception:
                 prediction.append(prediction[-1] if prediction else history[-1])
-            history.append(testing_data.iloc[i])
+            history.append(validation_data.iloc[i])
 
         predictions = np.array(prediction)
-        actuals = testing_data.values
+        actuals = validation_data.values
         mae, mse, rmse, mape = evaluate(predictions, actuals)
 
         config_results.append({
@@ -123,10 +123,11 @@ def plot_comparison(df, output_path):
 def sarima_tuning():
     # 12 configurations = 2 information criteria x 2 seasonal periods
     configs = [
-        {"name": "AIC_s20_0-9", "criterion": "AIC", "max_pq": 10, "s": 20},
-        {"name": "BIC_s20_0-3", "criterion": "BIC", "max_pq": 4,  "s": 20},
-        {"name": "BIC_s20_0-5", "criterion": "BIC", "max_pq": 6,  "s": 20},
-        {"name": "BIC_s20_0-9", "criterion": "BIC", "max_pq": 10, "s": 20},
+        {"name": "BIC_s5_0-5", "criterion": "BIC", "max_pq": 6,  "s": 5}, # kaggle Aqsa
+        {"name": "BIC_s5_0-9", "criterion": "BIC", "max_pq": 10, "s": 5}, # kaggle Aqsa
+        {"name": "BIC_s20_0-3", "criterion": "BIC", "max_pq": 4,  "s": 20}, # laptop Aqsa 1
+        {"name": "BIC_s20_0-5", "criterion": "BIC", "max_pq": 6,  "s": 20}, # laptop Aqsa 1
+        {"name": "BIC_s20_0-9", "criterion": "BIC", "max_pq": 10, "s": 20}, # laptop Aqsa 2
     ]
 
     tickers = []
