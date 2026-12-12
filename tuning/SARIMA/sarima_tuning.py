@@ -123,11 +123,10 @@ def plot_comparison(df, output_path):
 def sarima_tuning():
     # 12 configurations = 2 information criteria x 2 seasonal periods
     configs = [
-        {"name": "BIC_s5_0-5", "criterion": "BIC", "max_pq": 6,  "s": 5}, # kaggle Aqsa
-        {"name": "BIC_s5_0-9", "criterion": "BIC", "max_pq": 10, "s": 5}, # kaggle Aqsa
-        {"name": "BIC_s20_0-3", "criterion": "BIC", "max_pq": 4,  "s": 20}, # laptop Aqsa 1
-        {"name": "BIC_s20_0-5", "criterion": "BIC", "max_pq": 6,  "s": 20}, # laptop Aqsa 1
-        {"name": "BIC_s20_0-9", "criterion": "BIC", "max_pq": 10, "s": 20}, # laptop Aqsa 2
+        {"name": "AIC_s5_0-5", "criterion": "AIC", "max_pq": 6,  "s": 5}, # kaggle Christo
+        {"name": "AIC_s5_0-9", "criterion": "AIC", "max_pq": 10, "s": 5}, # kaggle Christo
+        {"name": "AIC_s20_0-3", "criterion": "AIC", "max_pq": 4,  "s": 20}, # kaggle Christo
+        {"name": "AIC_s20_0-5", "criterion": "AIC", "max_pq": 6,  "s": 20}, # kaggle Christo
     ]
 
     tickers = []
