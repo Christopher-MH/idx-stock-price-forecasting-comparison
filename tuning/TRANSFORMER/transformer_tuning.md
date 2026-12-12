@@ -1,4 +1,82 @@
-# Transformer Tuning Comparison
+# Transformer tuning and testing
+
+## Current Python workflow (new experiment)
+
+Run `transformer_tuning.py`, then `../../models/TRANSFORMER/transformer.py`.
+Each script contains its own data preparation, model construction, training, progress,
+and checkpoint functions, like LSTM/GRU. Only data splitting and evaluation are imported
+from the existing generic utilities. The notebooks and results described
+below are historical; they are not inputs to the new experiment.
+
+The architecture follows `Thesis-new-transformer-updated.docx` in the non-personal
+repository: learned positional embeddings, two attention heads, FFN width twice the
+model dimension, last-position readout, Dense(32, ReLU), dropout, and Dense(1).
+The evaluation procedure follows the **current personal-repository LSTM/GRU scripts**.
+The thesis's completed fixed-weight Transformer test is a different experiment.
+
+| Setting | Current workflow |
+| --- | --- |
+| Window | 20, 40, 60 |
+| Model dimension (`units`) | 32, 64, 128 |
+| Encoder blocks (`layers`) | 1, 2, 3 |
+| Dropout | 0.1, 0.2, 0.3, 0.4 |
+| Data | Raw OHLCV; chronological 80/10/10; training-only MinMax fit |
+| Target | Next-observation scaled Close; inverse-scaled price metrics |
+| Training | Adam 0.001, MSE, batch 32, at most 100 epochs, shuffle=True |
+| Early stopping | Validation loss, patience 10, restore best weights |
+| Selection | Lowest mean validation MAPE, rounded to four decimals like LSTM/GRU |
+| Testing | Fresh model every test day; expanding training, rolling validation |
+
+The grid has 108 configurations (1,080 stock/configuration fits for ten stocks).
+Tuning sets seed 1 once at startup, like the current recurrent scripts; it does not
+reset the seed per fit. Validation windows stay inside the validation split, so
+different window sizes score different validation dates. These details differ from
+the completed thesis experiment. Resuming skips fits and therefore does not reproduce
+the random stream of an uninterrupted run. Final testing has no explicit seed.
+
+Testing reads the frozen validation winner; it does not reuse the thesis's old winner
+or select on test scores. For forecast row `start`, training targets precede
+`start - val_len`, validation targets cover `[start - val_len, start)`, and the
+prediction uses `[start - window, start)`. The scaler stays fitted to the original
+training split. Windows are cached once per stock and daily inference uses a direct
+model call. XLA is disabled to avoid repeated per-model compilation.
+
+### Kaggle
+
+Upload/pull both Python scripts above into the same repository layout, then run:
+
+```python
+!python /kaggle/working/idx-stock-price-forecasting-comparison/tuning/TRANSFORMER/transformer_tuning.py
+```
+
+After tuning finishes:
+
+```python
+!python /kaggle/working/idx-stock-price-forecasting-comparison/models/TRANSFORMER/transformer.py
+```
+
+Both default to `/kaggle/working/transformer_lstm_gru_matched_v3_standalone` on Kaggle. Use
+`--output-root /kaggle/working/your_run_name` on **both** commands for another run.
+Locally the default is `tuning/TRANSFORMER/results/lstm_gru_matched_v3_standalone`.
+Dependencies: TensorFlow, NumPy, pandas, scikit-learn, matplotlib, tqdm.
+
+Tuning writes full/ranked/top-five CSVs, a top-five plot, and `selection.json` under
+`tuning/`. Testing writes `testing/TRANSFORMER_evaluation.csv`, per-stock predictions,
+plots, last-day models, and `stock_checkpoints/`. Each fit also saves weights, history,
+and an atomic completion record. A partially trained fit restarts; completed fits are
+reused after checking their saved file hashes. Preserve the **entire output directory**
+between Kaggle sessions, not just the summary CSV. Daily weights can use substantial
+disk space. Old notebook outputs remain untouched.
+
+Progress shows configuration/stock during tuning and stock/day/date during testing,
+plus session runtime and estimated finish in the runtime's timezone. Estimates use
+new fit times, exclude cached fits from their average, and can overestimate while
+unvisited cached fits remain. They exclude some plotting and export overhead.
+Settings, data, model/training code, runner code, and TensorFlow-version changes reject reuse;
+use a new output root for a changed experiment. This standalone revision uses a new
+default output directory; earlier v2 checkpoints remain untouched. No new experiment scores are claimed here.
+
+## Historical notebook experiment
 
 This experiment preserves the tuned Transformer notebook and its completed Colab outputs separately from the original model. The original notebook remains at models/TRANSFORMER/transformer_thesis (fix).ipynb and matches the historical committed version.
 
