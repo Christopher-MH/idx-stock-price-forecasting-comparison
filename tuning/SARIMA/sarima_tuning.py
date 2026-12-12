@@ -1,4 +1,8 @@
 import sys
+import argparse
+import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import get_context
 from pathlib import Path
 utils_path = Path(__file__).parent.parent.parent / "utils"
 sys.path.append(str(utils_path))
@@ -65,6 +69,7 @@ def grid_search(train_data, d, s, criterion, max_pq, D = 0):
 def run_config(config, tickers, processed_dataset_path):
     config_results = []
     for ticker in tickers:
+        print(f"[{config['name']}] Starting {ticker}", flush=True)
         dataset, training_data, validation_data, testing_data = load_data(ticker, processed_dataset_path)
 
         d = find_d(training_data)
@@ -94,6 +99,7 @@ def run_config(config, tickers, processed_dataset_path):
             "order": f"{order}{seasonal}",
             "MAE": mae, "MSE": mse, "RMSE": rmse, "MAPE": mape,
         })
+        print(f"[{config['name']}] Completed {ticker} | MAPE={mape:.4f}%", flush=True)
     return config_results
 
 
@@ -120,13 +126,38 @@ def plot_comparison(df, output_path):
     plt.close()
 
 
-def sarima_tuning():
-    # 12 configurations = 2 information criteria x 2 seasonal periods
+def configuration_results(configs, tickers, processed_dataset_path, workers):
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
+    if workers == 1:
+        for config in configs:
+            yield run_config(config, tickers, processed_dataset_path)
+        return
+
+    # Spawn clean processes on Kaggle and Windows. Limit each worker's numerical
+    # libraries to one thread to avoid competing CPU thread pools.
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                 "BLIS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[name] = "1"
+    with ProcessPoolExecutor(max_workers=min(workers, len(configs)),
+                             mp_context=get_context("spawn")) as executor:
+        futures = {executor.submit(run_config, config, tickers, processed_dataset_path): config["name"]
+                   for config in configs}
+        for future in as_completed(futures):
+            try:
+                yield future.result()
+            except Exception as error:
+                raise RuntimeError(f"Configuration failed: {futures[future]}") from error
+
+
+def sarima_tuning(workers=1):
+    # Five enabled configurations; comments below identify their intended machines.
     configs = [
-        {"name": "AIC_s5_0-5", "criterion": "AIC", "max_pq": 6,  "s": 5}, # kaggle Christo
-        {"name": "AIC_s5_0-9", "criterion": "AIC", "max_pq": 10, "s": 5}, # kaggle Christo
-        {"name": "AIC_s20_0-3", "criterion": "AIC", "max_pq": 4,  "s": 20}, # kaggle Christo
-        {"name": "AIC_s20_0-5", "criterion": "AIC", "max_pq": 6,  "s": 20}, # kaggle Christo
+        {"name": "BIC_s5_0-5", "criterion": "BIC", "max_pq": 6,  "s": 5}, # kaggle Aqsa
+        {"name": "BIC_s5_0-9", "criterion": "BIC", "max_pq": 10, "s": 5}, # kaggle Aqsa
+        {"name": "BIC_s20_0-3", "criterion": "BIC", "max_pq": 4,  "s": 20}, # laptop Aqsa 1
+        {"name": "BIC_s20_0-5", "criterion": "BIC", "max_pq": 6,  "s": 20}, # laptop Aqsa 1
+        {"name": "BIC_s20_0-9", "criterion": "BIC", "max_pq": 10, "s": 20}, # laptop Aqsa 2
     ]
 
     tickers = []
@@ -137,13 +168,24 @@ def sarima_tuning():
     output_path.mkdir(parents = True, exist_ok = True)
 
     all_results = []
-    for config in configs:
-        config_results = run_config(config, tickers, processed_dataset_path)
+    config_order = {config["name"]: i for i, config in enumerate(configs)}
+    print(f"Running {len(configs)} configurations with {min(workers, len(configs))} worker(s)", flush=True)
+    for config_results in configuration_results(configs, tickers, processed_dataset_path, workers):
         all_results.extend(config_results)
-
-        pd.DataFrame(all_results).to_csv(output_path / "sarima_tuning.csv", index=False)
+        all_results.sort(key=lambda row: config_order[row["config"]])
+        # Only the parent writes; replace atomically after each completed config.
+        temporary = output_path / "sarima_tuning.csv.tmp"
+        pd.DataFrame(all_results).to_csv(temporary, index=False)
+        temporary.replace(output_path / "sarima_tuning.csv")
+        print(f"Saved {len(all_results)} stock/configuration results", flush=True)
 
     df = pd.DataFrame(all_results)
     plot_comparison(df, output_path)
 
-sarima_tuning()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="SARIMA tuning with optional parallel configurations")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent configurations (default: 1)")
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    sarima_tuning(workers=args.workers)
